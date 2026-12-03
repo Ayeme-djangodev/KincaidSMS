@@ -71,6 +71,7 @@ Set these in `backend/.env` locally, and as environment variables on Render in p
 | `CORS_ORIGINS` | Comma-separated allowed origins |
 | `GETATEXT_API_KEY` | Getatext SMS number provider |
 | `TEXTVERIFIED_API_KEY` / `TEXTVERIFIED_API_USERNAME` | TextVerified provider |
+| `FETCHSMS_WEBHOOK_SECRET` | Signing secret for Fetch SMS webhooks (`/webhooks/fetchsms`) |
 | `HEROSMS_API_KEY` | HeroSMS provider (current source for the third option) |
 | `BLOOMSMS_API_KEY` | BloomSMS (retiring; only needed while old BloomSMS rentals are still active) |
 | `TRANSACTPAY_PUBLIC_KEY` / `TRANSACTPAY_SECRET_KEY` / `TRANSACTPAY_ENCRYPTION_KEY` | Payment gateway |

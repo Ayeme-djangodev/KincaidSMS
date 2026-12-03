@@ -10,6 +10,7 @@ from app.config import settings
 from app.routers import auth, wallet, services, rentals, verifications, activations, admin
 from app.routers import fx
 from app.routers import bloomsms_webhooks
+from app.routers import fetchsms_webhooks
 from app.routers import offers
 
 # SCHEMA MANAGEMENT CHANGE: Base.metadata.create_all() used to run here on
@@ -41,6 +42,7 @@ app.include_router(activations.router)
 app.include_router(admin.router)
 app.include_router(fx.router)
 app.include_router(bloomsms_webhooks.router)
+app.include_router(fetchsms_webhooks.router)
 
 
 @app.get("/health")

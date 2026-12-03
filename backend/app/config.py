@@ -14,6 +14,9 @@ class Settings(BaseSettings):
     # docs is a generous 100 req/s per key, so no caching/pacing layer
     # is needed the way TextVerified's pricing calls required.
     FETCHSMS_API_KEY: str
+    # Signing secret for the webhook endpoint registered on the Fetch SMS
+    # dashboard. Unset = the /webhooks/fetchsms route refuses everything.
+    FETCHSMS_WEBHOOK_SECRET: str = ""
 
     # BLOOMSMS ADDITION.
     # Static Bearer token, no refresh needed (unlike TextVerified). Their

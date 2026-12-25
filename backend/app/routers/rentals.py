@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.wallet_guard import change_balance, close_once
 from app.config import settings
 from app.database import get_db
 from app.deps import get_current_user
@@ -68,8 +69,7 @@ def _attach_naira(rental: models.Rental, rate=None) -> models.Rental:
 
 def _charge_wallet(db: Session, user: models.User, amount_cents: int, rental_id: int, description: str):
     """Debit the user's wallet. amount_cents should be positive (the amount to deduct)."""
-    user.balance_cents -= amount_cents
-    db.add(user)
+    change_balance(db, user, -amount_cents)
     txn = models.WalletTransaction(
         user_id=user.id,
         type=models.TransactionType.rental_charge,
@@ -85,8 +85,7 @@ def _refund_wallet(db: Session, user: models.User, amount_cents: int, rental_id:
     """Credit the user's wallet. amount_cents should be positive (the amount to credit back)."""
     if amount_cents <= 0:
         return
-    user.balance_cents += amount_cents
-    db.add(user)
+    change_balance(db, user, amount_cents)
     txn = models.WalletTransaction(
         user_id=user.id,
         type=models.TransactionType.rental_refund,
@@ -316,7 +315,8 @@ def cancel(
     final_charged_cents = round(final_cost_cents * (1 + MARKUP))
     refund_cents = max(rental.charged_cents - final_charged_cents, 0)
 
-    rental.status = models.RentalStatus.cancelled
+    if not close_once(db, rental, models.RentalStatus.cancelled):
+        return _attach_naira(rental)   # another request already cancelled and refunded it
     rental.cost_cents = final_cost_cents
     rental.charged_cents = final_charged_cents
     db.add(rental)

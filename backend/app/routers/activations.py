@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.wallet_guard import change_balance, close_once
 from app.config import settings
 from app.database import get_db
 from app.deps import get_current_user
@@ -73,8 +74,7 @@ def _attach_naira(a: models.Activation, rate=None) -> models.Activation:
 
 
 def _charge_wallet(db: Session, user: models.User, amount_cents: int, activation_id: int, description: str):
-    user.balance_cents -= amount_cents
-    db.add(user)
+    change_balance(db, user, -amount_cents)
     txn = models.WalletTransaction(
         user_id=user.id,
         type=models.TransactionType.rental_charge,
@@ -89,8 +89,7 @@ def _charge_wallet(db: Session, user: models.User, amount_cents: int, activation
 def _refund_wallet(db: Session, user: models.User, amount_cents: int, activation_id: int, description: str):
     if amount_cents <= 0:
         return
-    user.balance_cents += amount_cents
-    db.add(user)
+    change_balance(db, user, amount_cents)
     txn = models.WalletTransaction(
         user_id=user.id,
         type=models.TransactionType.rental_refund,
@@ -271,7 +270,8 @@ def _poll_hero(db: Session, a: models.Activation, user: models.User):
         # arrived in time). The provider refunds us, so refund the customer.
         # Only runs on the active -> cancelled transition, so it cannot
         # double-refund (poll returns early for non-active rows).
-        a.status = models.RentalStatus.cancelled
+        if not close_once(db, a, models.RentalStatus.cancelled):
+            return _attach_naira(a)   # a cancel or another poll already refunded it
         _refund_wallet(db, user, a.charged_cents, a.id, f"Refund for expired activation ({a.number})")
 
     db.add(a)
@@ -295,9 +295,10 @@ def cancel(
             hero.set_status(_hero_id(a), 8)
         except HeroSMSError as e:
             raise HTTPException(status_code=_http_status(e), detail=e.message)
-        # Refund only after the provider confirmed the cancel (ACCESS_CANCEL).
-        a.status = models.RentalStatus.cancelled
-        db.add(a)
+        # Refund only after the provider confirmed the cancel (ACCESS_CANCEL),
+        # and only if no other request (a poll, a double click) refunded first.
+        if not close_once(db, a, models.RentalStatus.cancelled):
+            return _attach_naira(a)
         _refund_wallet(db, current_user, a.charged_cents, a.id, f"Refund for cancelled activation ({a.number})")
         db.commit()
         db.refresh(a)
@@ -324,8 +325,8 @@ def cancel(
     if refund_cents is None:
         refund_cents = a.charged_cents
 
-    a.status = models.RentalStatus.cancelled
-    db.add(a)
+    if not close_once(db, a, models.RentalStatus.cancelled):
+        return _attach_naira(a)
 
     _refund_wallet(
         db,

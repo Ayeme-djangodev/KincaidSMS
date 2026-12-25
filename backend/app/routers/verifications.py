@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 
 from app import models, schemas
+from app.wallet_guard import change_balance, close_once
 from app.config import settings
 from app.database import get_db
 from app.deps import get_current_user
@@ -53,8 +54,7 @@ def _attach_naira(v: models.Verification, rate=None) -> models.Verification:
 
 
 def _charge_wallet(db: Session, user: models.User, amount_cents: int, verification_id: int, description: str):
-    user.balance_cents -= amount_cents
-    db.add(user)
+    change_balance(db, user, -amount_cents)
     txn = models.WalletTransaction(
         user_id=user.id,
         type=models.TransactionType.rental_charge,
@@ -69,8 +69,7 @@ def _charge_wallet(db: Session, user: models.User, amount_cents: int, verificati
 def _refund_wallet(db: Session, user: models.User, amount_cents: int, verification_id: int, description: str):
     if amount_cents <= 0:
         return
-    user.balance_cents += amount_cents
-    db.add(user)
+    change_balance(db, user, amount_cents)
     txn = models.WalletTransaction(
         user_id=user.id,
         type=models.TransactionType.rental_refund,
@@ -226,8 +225,8 @@ def cancel(
     # already refunded itself on their end -- so refunding the FULL
     # charged amount here is the confirmed-correct behavior, not a
     # fallback guess like it was for TextVerified.
-    v.status = models.RentalStatus.cancelled
-    db.add(v)
+    if not close_once(db, v, models.RentalStatus.cancelled):
+        return _attach_naira(v)   # another request already cancelled and refunded it
 
     _refund_wallet(
         db,

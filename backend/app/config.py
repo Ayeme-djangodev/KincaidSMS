@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     HEROSMS_API_KEY: str = ""
     HEROSMS_BASE_URL: str = "https://hero-sms.com/stubs/handler_api.php"
 
+    # TIGER SMS (all countries) and DARASMS (US only). Both speak the same
+    # SMS-Activate protocol as HeroSMS. Empty keys keep the app booting; the
+    # option is then simply left out of the offers.
+    TIGERSMS_API_KEY: str = ""
+    TIGERSMS_BASE_URL: str = "https://api.tiger-sms.com/stubs/handler_api.php"
+    DARASMS_API_KEY: str = ""
+    DARASMS_BASE_URL: str = "https://darasms.com/stubs/handler_api.php"
+
     JWT_SECRET: str
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_MINUTES: int = 1440

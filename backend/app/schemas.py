@@ -202,6 +202,8 @@ class VerificationOut(BaseModel):
 class RentActivationRequest(BaseModel):
     service: str
     country: Optional[str] = None
+    # Offer route from /offers: "s3" (default), "s4" or "s5".
+    route: Optional[str] = None
     max_price_cents: Optional[int] = None
     max_price_naira: Optional[float] = None
 

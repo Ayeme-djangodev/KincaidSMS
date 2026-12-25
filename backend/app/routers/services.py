@@ -15,6 +15,9 @@ from app.herosms_client import (
     list_countries as hero_list_countries,
     HeroSMSError,
 )
+from app.sms_activate import SupplierError
+from app.tigersms_client import client as tiger
+from app.darasms_client import client as dara
 from app.bloomsms_client import (
     list_services as bloom_list_services,
     list_countries as bloom_list_countries,
@@ -53,6 +56,13 @@ _HERO_PRICES_TTL_SECONDS = 300
 _hero_names_cache = {"data": None, "fetched_at": 0.0}
 _hero_countries_cache = {"data": None, "fetched_at": 0.0}
 _HERO_STATIC_TTL_SECONDS = 3600
+
+# TIGER SMS / DARASMS: prices per country (5 min) and Tiger's service-name
+# list (1 hour). daraSMS only sells US numbers, so it has a single entry.
+_tiger_prices_cache: dict = {}
+_tiger_names_cache = {"data": None, "fetched_at": 0.0}
+_dara_prices_cache = {"data": None, "fetched_at": 0.0}
+_SUPPLIER_PRICES_TTL_SECONDS = 300
 
 
 def _to_cents(value) -> int:
@@ -355,3 +365,82 @@ def list_herosms_services(
             )
         )
     return out
+
+
+def _cached(cache: dict, ttl: int, fetch):
+    """Fetch with a TTL cache; on failure serve stale data if there is any."""
+    now = time.time()
+    if cache["data"] is not None and (now - cache["fetched_at"]) < ttl:
+        return cache["data"]
+    try:
+        data = fetch()
+    except SupplierError:
+        if cache["data"] is not None:
+            return cache["data"]
+        raise
+    cache["data"] = data
+    cache["fetched_at"] = now
+    return data
+
+
+def _service_names() -> dict[str, str]:
+    """
+    {service code: display name}. The SMS-Activate suppliers share service
+    codes, so one merged list names them all. Names are cosmetic: a list
+    that can't be read is skipped and the code is shown instead.
+    """
+    names: dict[str, str] = {}
+    try:
+        names.update(_cached(_tiger_names_cache, _HERO_STATIC_TTL_SECONDS, tiger.list_service_names))
+    except SupplierError:
+        pass
+    try:
+        names.update(_hero_cached(_hero_names_cache, _HERO_STATIC_TTL_SECONDS, hero_list_service_names))
+    except HeroSMSError:
+        pass
+    return names
+
+
+def _supplier_services(provider: str, rows: list[dict]) -> list[schemas.ServiceOut]:
+    fx_rate = get_usd_to_ngn_rate()
+    names = _service_names()
+    return [
+        _build_service_out(
+            provider=provider,
+            api_name=row["code"],
+            display_name=names.get(row["code"]) or row["code"].upper(),
+            base_cents=_to_cents(row["price"]),
+            fx_rate=fx_rate,
+            stock=int(row.get("stock") or 0),
+            multiple_sms=False,
+        )
+        for row in rows
+    ]
+
+
+@router.get("/tigersms", response_model=list[schemas.ServiceOut])
+def list_tigersms_services(
+    country: str = "187",
+    current_user: models.User = Depends(get_current_user),
+):
+    """Services for ONE country (187 = USA) with price and stock."""
+    if not country.isdigit():
+        raise HTTPException(status_code=422, detail="Invalid country")
+    cache = _tiger_prices_cache.setdefault(country, {"data": None, "fetched_at": 0.0})
+    try:
+        rows = _cached(cache, _SUPPLIER_PRICES_TTL_SECONDS, lambda: tiger.list_prices(country))
+    except SupplierError as e:
+        logger.error("TigerSMS error while listing prices (country %s): %s", country, e.code)
+        raise HTTPException(status_code=502, detail=e.message)
+    return _supplier_services("tigersms", rows)
+
+
+@router.get("/darasms", response_model=list[schemas.ServiceOut])
+def list_darasms_services(current_user: models.User = Depends(get_current_user)):
+    """US services with price and stock."""
+    try:
+        rows = _cached(_dara_prices_cache, _SUPPLIER_PRICES_TTL_SECONDS, dara.list_prices)
+    except SupplierError as e:
+        logger.error("daraSMS error while listing prices: %s", e.code)
+        raise HTTPException(status_code=502, detail=e.message)
+    return _supplier_services("darasms", rows)

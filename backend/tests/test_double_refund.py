@@ -127,7 +127,7 @@ def test_activation_cancel_and_poll_overlapping_refund_once(sessions, monkeypatc
 
     db_cancel = sessions()
     activations.cancel(aid, db=db_cancel, current_user=db_cancel.get(models.User, uid))
-    activations._poll_hero(db_poll, a_poll, u_poll)               # finishes second
+    activations._poll_sms_activate(db_poll, a_poll, u_poll, activations.hero.get_status, "77")  # finishes second
 
     assert refunds(setup, uid) == 1
     assert balance(setup, uid) == START_BALANCE + CHARGED

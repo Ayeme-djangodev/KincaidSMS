@@ -9,7 +9,7 @@ import "./buy.css";
 // service with its offers already sorted cheapest-first (in-stock first).
 // Customers only ever see "Option 1/2/3" -- never a provider name. The
 // opaque `route` on each offer says which existing rent endpoint to call:
-//   s1 -> /rentals        s2 -> /verifications        s3 -> /activations
+//   s1 -> /rentals        s2 -> /verifications        s3, s4, s5 -> /activations
 // Renting, charging and refunds all still happen in those endpoints.
 
 const DEFAULT_COUNTRY = "187"; // United States
@@ -24,6 +24,8 @@ const ROUTES = {
   s1: { base: "/rentals", body: (o) => ({ service: o.api_name }) },
   s2: { base: "/verifications", body: (o) => ({ service: o.api_name }) },
   s3: { base: "/activations", body: (o, country) => ({ service: o.api_name, country }) },
+  s4: { base: "/activations", body: (o) => ({ service: o.api_name, route: "s4" }) },
+  s5: { base: "/activations", body: (o, country) => ({ service: o.api_name, country, route: "s5" }) },
 };
 
 const asArray = (v) => (Array.isArray(v) ? v : []);

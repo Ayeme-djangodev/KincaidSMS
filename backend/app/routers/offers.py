@@ -10,7 +10,7 @@ frontend can pre-select the cheapest offer.
 This router ONLY READS. It never rents, charges or refunds anything --
 renting still goes through the existing, tested endpoints
 (/rentals/rent, /verifications/rent, /activations/rent). Each offer
-carries a `route` key ("s1" | "s2" | "s3") so the frontend knows which
+carries a `route` key ("s1" ... "s5") so the frontend knows which
 one to call. Customers never see real provider names; the route key is an
 opaque internal id.
 """
@@ -23,6 +23,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
 from app import models, schemas
+from app.config import settings
 from app.deps import get_current_user
 from app.routers import services as svc
 
@@ -33,12 +34,11 @@ logger = logging.getLogger("uvicorn.error")
 # Country id for the United States (same id scheme the s3 provider uses).
 US_COUNTRY = "187"
 
-# Routes whose numbers are US-only (Getatext and Fetch SMS sell US numbers,
-# which is why they take area codes / carriers rather than a country).
-# They are only offered when the customer has US selected. "s3" (now
-# HeroSMS) is the only provider that sells other countries. Edit this set if a
-# provider's coverage changes.
-US_ONLY_ROUTES = {"s1", "s2"}
+# Routes whose numbers are US-only (Getatext, Fetch SMS and daraSMS sell US
+# numbers only). They are only offered when the customer has US selected.
+# "s3" (HeroSMS) and "s5" (Tiger SMS) sell other countries too. Edit this set
+# if a provider's coverage changes.
+US_ONLY_ROUTES = {"s1", "s2", "s4"}
 
 # Matching the same service across providers is done on a normalized
 # display name ("WhatsApp" == "whatsapp" == "Whats App"). When two
@@ -52,7 +52,7 @@ _getatext_cache = {"data": None, "fetched_at": 0.0}
 
 
 class OfferOut(BaseModel):
-    route: str            # "s1" | "s2" | "s3" -> which rent endpoint to call
+    route: str            # "s1" ... "s5" -> which rent endpoint to call
     api_name: str         # the service id to send to that rent endpoint
     price_naira: float    # customer price (markup included)
     stock: int
@@ -106,7 +106,11 @@ def _collect(user: models.User, country: str) -> tuple[list[tuple[str, schemas.S
     if country == US_COUNTRY:
         sources.append(("s1", lambda: _getatext_rows(user)))
         sources.append(("s2", lambda: svc.list_fetchsms_services(current_user=user)))
+        if settings.DARASMS_API_KEY:
+            sources.append(("s4", lambda: svc.list_darasms_services(current_user=user)))
     sources.append(("s3", lambda: svc.list_herosms_services(country=country, current_user=user)))
+    if settings.TIGERSMS_API_KEY:
+        sources.append(("s5", lambda: svc.list_tigersms_services(country=country, current_user=user)))
 
     for route, fetch in sources:
         try:

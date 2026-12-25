@@ -19,6 +19,10 @@ saved.
 2. change_balance(): adds to the balance inside the database
    ("balance_cents = balance_cents + ?") instead of read-add-save in Python,
    so a refund and a charge that overlap can't overwrite each other.
+
+3. complete_deposit_once(): the same idea as close_once() for deposits. The
+   /wallet/deposit/verify call and the TransactPay webhook usually arrive
+   right after a payment, often at the same moment; only one may credit.
 """
 
 from sqlalchemy import select, update
@@ -46,6 +50,30 @@ def close_once(db: Session, row, new_status: models.RentalStatus) -> bool:
         db.refresh(row)
         return False
     set_committed_value(row, "status", new_status)
+    return True
+
+
+def complete_deposit_once(db: Session, intent: models.DepositIntent) -> bool:
+    """
+    Marks a deposit completed with one conditional UPDATE. Returns True if
+    THIS request did it (it may credit), False if another request already
+    did (do not credit). On False the session is rolled back and `intent`
+    reloaded.
+    """
+    result = db.execute(
+        update(models.DepositIntent)
+        .where(
+            models.DepositIntent.id == intent.id,
+            models.DepositIntent.status != models.DepositStatus.completed,
+        )
+        .values(status=models.DepositStatus.completed)
+        .execution_options(synchronize_session=False)
+    )
+    if result.rowcount != 1:
+        db.rollback()
+        db.refresh(intent)
+        return False
+    set_committed_value(intent, "status", models.DepositStatus.completed)
     return True
 
 

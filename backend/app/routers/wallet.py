@@ -10,6 +10,7 @@ from app.database import get_db
 from app.deps import get_current_user
 from app.fx import get_usd_to_ngn_rate, naira_to_usd_cents
 from app.transactpay_client import verify_order, is_order_successful, TransactPayError
+from app.wallet_guard import change_balance, complete_deposit_once
 
 router = APIRouter(prefix="/wallet", tags=["wallet"])
 
@@ -106,6 +107,21 @@ def initiate_deposit(
     )
 
 
+def _completed_response(db: Session, intent: models.DepositIntent, user: models.User) -> schemas.DepositVerifyResponse:
+    """State of a deposit that has already been credited."""
+    db.refresh(user)
+    txn = (
+        db.query(models.WalletTransaction)
+        .filter(models.WalletTransaction.deposit_intent_id == intent.id)
+        .first()
+    )
+    return schemas.DepositVerifyResponse(
+        status="completed",
+        balance_cents=user.balance_cents,
+        transaction=txn,
+    )
+
+
 def _credit_deposit_if_successful(db: Session, intent: models.DepositIntent) -> schemas.DepositVerifyResponse:
     """
     Shared idempotent credit logic -- used by both the frontend-triggered
@@ -118,16 +134,7 @@ def _credit_deposit_if_successful(db: Session, intent: models.DepositIntent) -> 
         # Already credited (e.g. webhook beat the frontend /verify call,
         # or the user refreshed and triggered /verify twice). Return the
         # existing state rather than crediting again.
-        txn = (
-            db.query(models.WalletTransaction)
-            .filter(models.WalletTransaction.deposit_intent_id == intent.id)
-            .first()
-        )
-        return schemas.DepositVerifyResponse(
-            status="completed",
-            balance_cents=user.balance_cents,
-            transaction=txn,
-        )
+        return _completed_response(db, intent, user)
 
     try:
         status_payload = verify_order(intent.reference)
@@ -138,23 +145,26 @@ def _credit_deposit_if_successful(db: Session, intent: models.DepositIntent) -> 
     if not is_order_successful(status_payload):
         return schemas.DepositVerifyResponse(status="pending", balance_cents=user.balance_cents)
 
+    # The check above can pass for two requests at once (the /verify call
+    # and the webhook usually arrive together), so the deposit is marked
+    # completed with one conditional UPDATE: only the request that wins
+    # credits the wallet.
+    if not complete_deposit_once(db, intent):
+        return _completed_response(db, intent, user)
+
     # Confirmed successful -- credit using the amount LOCKED IN at
     # initiate time, never anything from the TransactPay response itself.
-    user.balance_cents += intent.amount_cents
-    db.add(user)
+    new_balance = change_balance(db, user, intent.amount_cents)
 
     txn = models.WalletTransaction(
         user_id=user.id,
         type=models.TransactionType.deposit,
         amount_cents=intent.amount_cents,
-        balance_after_cents=user.balance_cents,
+        balance_after_cents=new_balance,
         description=f"Deposit via TransactPay ({intent.reference})",
         deposit_intent_id=intent.id,
     )
     db.add(txn)
-
-    intent.status = models.DepositStatus.completed
-    db.add(intent)
 
     db.commit()
     db.refresh(txn)
